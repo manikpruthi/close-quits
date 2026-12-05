@@ -35,49 +35,42 @@ private let allSpacesMask: Int32 = 7
 
 /// Watches clicks and quits an app once the click on its close button has
 /// actually closed its last window. All Accessibility work runs on a private
-/// serial queue so the event tap never blocks system-wide mouse input; all
-/// mutable state is confined to that queue.
+/// serial queue so the event tap never blocks system-wide mouse input.
 final class CloseDetector: @unchecked Sendable {
     private struct Candidate: @unchecked Sendable {
-        let pid: pid_t
+        let app: AppInstance
         let window: AXUIElement
-    }
-
-    /// What identifies an app's leftover processes once it has exited: its
-    /// bundle, and its resource coalition. Every process an app launches stays
-    /// in its coalition even after detaching (e.g. `git fsmonitor--daemon`
-    /// started by an editor), and LaunchServices keeps showing the app as
-    /// running in the Dock while any of them live.
-    private struct Leftovers: Sendable {
-        let bundlePath: String?
-        let coalition: UInt64?
     }
 
     private let queue = DispatchQueue(label: "com.manikpruthi.closequits.detector", qos: .userInitiated)
     private let systemWide = AXUIElementCreateSystemWide()
-    private var pending: Candidate?
+    private let session = CloseSession<Candidate>()
+    private let canQuit: @MainActor @Sendable () -> Bool
 
     private static let pollInterval: TimeInterval = 0.1
     private static let pollAttempts = 15
-    /// How long a quitting app gets to exit on its own before it is forced.
-    private static let quitCheckInterval: TimeInterval = 0.5
-    private static let quitCheckAttempts = 10
-    /// How long leftover helper processes get after SIGTERM before SIGKILL.
-    private static let helperKillDelay: TimeInterval = 2
 
-    init() {
+    init(canQuit: @escaping @MainActor @Sendable () -> Bool) {
+        self.canQuit = canQuit
         // Bound every AX round-trip so a hung app can't stall detection.
         AXUIElementSetMessagingTimeout(systemWide, 0.25)
     }
 
-    func mouseDown(at location: CGPoint) {
-        queue.async { self.pending = self.candidate(at: location) }
+    @MainActor
+    func cancel() {
+        session.cancel()
     }
 
-    func mouseUp() {
+    func mouseDown(at location: CGPoint, eventNumber: Int64) {
         queue.async {
-            guard let candidate = self.pending else { return }
-            self.pending = nil
+            guard self.session.isActive else { return }
+            self.session.recordMouseDown(self.candidate(at: location), eventNumber: eventNumber)
+        }
+    }
+
+    func mouseUp(eventNumber: Int64) {
+        queue.async {
+            guard let candidate = self.session.takeMouseDown(matching: eventNumber) else { return }
             self.confirmClosed(candidate, attempt: 0)
         }
     }
@@ -98,8 +91,10 @@ final class CloseDetector: @unchecked Sendable {
         guard isCloseSubrole || (values[0] as? String) == (kAXButtonRole as String) else { return nil }
 
         var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success, pid != getpid() else { return nil }
-        if let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+        guard AXUIElementGetPid(element, &pid) == .success, pid != getpid(),
+              let running = NSRunningApplication(processIdentifier: pid), !running.isTerminated,
+              let launchDate = running.launchDate else { return nil }
+        if let bundleID = running.bundleIdentifier,
            excludedBundleIDs.contains(bundleID) {
             log.debug("pid \(pid): excluded app \(bundleID, privacy: .public)")
             return nil
@@ -130,24 +125,33 @@ final class CloseDetector: @unchecked Sendable {
         }
 
         log.notice("pid \(pid): close button on last window pressed")
-        return Candidate(pid: pid, window: window)
+        return Candidate(app: AppInstance(pid: pid, launchDate: launchDate), window: window)
     }
 
     /// After mouse-up, poll briefly until the app has no windows left. If the
     /// close was cancelled (dragged off the button, "Save?" sheet, ...) the
     /// window stays and the app is left alone.
     private func confirmClosed(_ candidate: Candidate, attempt: Int) {
-        guard let running = NSRunningApplication(processIdentifier: candidate.pid), !running.isTerminated else { return }
+        guard session.isActive, Self.runningApplication(for: candidate.app) != nil else { return }
 
-        let count = Self.openWindowCount(for: candidate.pid, closing: candidate.window)
+        let pid = candidate.app.pid
+        let count = Self.openWindowCount(for: pid, closing: candidate.window)
         if count == 0 {
-            log.notice("pid \(candidate.pid): no windows left, quitting")
-            quit(candidate)
+            guard session.isActive else { return }
+            let app = candidate.app
+            DispatchQueue.main.async {
+                guard self.session.isActive, let running = Self.runningApplication(for: app) else { return }
+                self.session.performIfActive(while: self.canQuit) {
+                    if running.terminate() {
+                        log.notice("pid \(app.pid): no windows left, requested quit")
+                    }
+                }
+            }
             return
         }
 
-        guard attempt + 1 < Self.pollAttempts else {
-            log.notice("pid \(candidate.pid): still \(count.map(String.init) ?? "unknown", privacy: .public) windows, leaving it running")
+        guard session.isActive, attempt + 1 < Self.pollAttempts else {
+            log.debug("pid \(pid): window check ended with \(count.map(String.init) ?? "unknown", privacy: .public) windows")
             return
         }
         queue.asyncAfter(deadline: .now() + Self.pollInterval) {
@@ -155,137 +159,10 @@ final class CloseDetector: @unchecked Sendable {
         }
     }
 
-    // MARK: - Quitting (on queue)
-
-    /// Asks the app to quit, then makes sure it and every process running from
-    /// its bundle (helpers, agents, XPC services) are really gone.
-    private func quit(_ candidate: Candidate) {
-        let pid = candidate.pid
-        // Capture these while the app is alive; they can't be read afterwards.
-        let bundlePath = NSRunningApplication(processIdentifier: pid)?.bundleURL?.resolvingSymlinksInPath().path
-        let leftovers = Leftovers(
-            bundlePath: bundlePath,
-            coalition: Self.exclusiveCoalition(of: pid, bundlePath: bundlePath)
-        )
-        DispatchQueue.main.async {
-            NSRunningApplication(processIdentifier: pid)?.terminate()
-        }
-        queue.asyncAfter(deadline: .now() + Self.quitCheckInterval) {
-            self.enforceQuit(candidate, leftovers: leftovers, attempt: 0)
-        }
-    }
-
-    private func enforceQuit(_ candidate: Candidate, leftovers: Leftovers, attempt: Int) {
-        let pid = candidate.pid
-        let stillRunning = NSRunningApplication(processIdentifier: pid).map { !$0.isTerminated } ?? false
-        guard stillRunning else {
-            killLeftovers(leftovers)
-            return
-        }
-        if attempt + 1 < Self.quitCheckAttempts {
-            queue.asyncAfter(deadline: .now() + Self.quitCheckInterval) {
-                self.enforceQuit(candidate, leftovers: leftovers, attempt: attempt + 1)
-            }
-            return
-        }
-        // The app ignored or stalled the quit. If it is showing a window (a
-        // quit confirmation, "Review changes", ...) the user is being asked
-        // something, so leave it alone; otherwise it is lingering in the
-        // background and gets force-quit. The closed window doesn't count:
-        // apps that hide it instead of closing it still list it over AX.
-        guard Self.openWindowCount(for: pid, closing: candidate.window) == 0 else {
-            log.notice("pid \(pid): ignored quit but is showing a window, leaving it")
-            return
-        }
-        log.notice("pid \(pid): ignored quit with no windows, force-quitting")
-        DispatchQueue.main.async {
-            NSRunningApplication(processIdentifier: pid)?.forceTerminate()
-        }
-        queue.asyncAfter(deadline: .now() + Self.quitCheckInterval) {
-            self.killLeftovers(leftovers)
-        }
-    }
-
-    /// SIGTERM, then SIGKILL, every process of ours left behind by the quit
-    /// app: anything running from inside its bundle or still in its coalition.
-    private func killLeftovers(_ leftovers: Leftovers) {
-        let pids = Self.processes(matching: leftovers)
-        guard !pids.isEmpty else { return }
-        log.notice("""
-            terminating \(pids.count) leftover processes of \(leftovers.bundlePath ?? "?", privacy: .public) \
-            (coalition \(leftovers.coalition.map(String.init) ?? "none", privacy: .public))
-            """)
-        pids.forEach { kill($0, SIGTERM) }
-        queue.asyncAfter(deadline: .now() + Self.helperKillDelay) {
-            // Re-resolve so a reused pid is never killed.
-            Self.processes(matching: leftovers).filter(pids.contains).forEach { kill($0, SIGKILL) }
-        }
-    }
-
-    private static func processes(matching leftovers: Leftovers) -> [pid_t] {
-        let prefix = leftovers.bundlePath.flatMap { $0.hasSuffix(".app") ? $0 + "/" : nil }
-        guard prefix != nil || leftovers.coalition != nil else { return [] }
-        var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        let me = getpid()
-        return allPIDs().filter { pid in
-            guard pid > 1, pid != me else { return false }
-            // Coalition members with a controlling terminal are the user's
-            // own shell sessions in an app that hosts terminals (a `nohup`
-            // job in VS Code, say), not background work the app spawned.
-            if let coalition = leftovers.coalition, coalitionID(of: pid) == coalition, !hasControllingTerminal(pid) {
-                return true
-            }
-            guard let prefix else { return false }
-            let length = Int(proc_pidpath(pid, &path, UInt32(path.count)))
-            return length > 0 && String(decoding: path.prefix(length), as: UTF8.self).hasPrefix(prefix)
-        }
-    }
-
-    private static func hasControllingTerminal(_ pid: pid_t) -> Bool {
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return true }
-        return info.pbi_flags & UInt32(PROC_FLAG_CONTROLT) != 0
-    }
-
-    private static func allPIDs() -> [pid_t] {
-        let capacity = Int(proc_listallpids(nil, 0)) + 64
-        var pids = [pid_t](repeating: 0, count: capacity)
-        let count = Int(proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.size)))
-        return Array(pids.prefix(max(0, min(count, capacity))))
-    }
-
-    /// The process's resource coalition, via the kernel's
-    /// `proc_pidinfo(PROC_PIDCOALITIONINFO)` (not in the public SDK; the
-    /// result is `struct proc_pidcoalitioninfo`, five UInt64s).
-    private static func coalitionID(of pid: pid_t) -> UInt64? {
-        var info = [UInt64](repeating: 0, count: 5)
-        let size = Int32(info.count * MemoryLayout<UInt64>.size)
-        guard proc_pidinfo(pid, 20, 0, &info, size) == size, info[0] != 0 else { return nil }
-        return info[0]
-    }
-
-    /// The app's coalition, but only if no other user-facing app shares it.
-    /// An app started straight from a shell shares the terminal's coalition,
-    /// and sweeping that would kill unrelated work. Background-only processes
-    /// (XPC services run on the app's behalf, Electron's "<App> Helper.app")
-    /// and anything nested in the app's own bundle don't count.
-    private static func exclusiveCoalition(of pid: pid_t, bundlePath: String?) -> UInt64? {
-        guard let coalition = coalitionID(of: pid), coalition > 1, coalition != coalitionID(of: getpid()) else {
-            return nil
-        }
-        let nestedPrefix = bundlePath.map { $0 + "/" }
-        let sharedWith = NSWorkspace.shared.runningApplications.first { other in
-            guard other.processIdentifier != pid, other.activationPolicy != .prohibited,
-                  coalitionID(of: other.processIdentifier) == coalition else { return false }
-            let otherPath = other.bundleURL?.resolvingSymlinksInPath().path
-            return !(nestedPrefix.map { otherPath?.hasPrefix($0) ?? false } ?? false)
-        }
-        if let sharedWith {
-            log.notice("pid \(pid): coalition \(coalition) shared with \(sharedWith.bundleIdentifier ?? "?", privacy: .public), not sweeping it")
-            return nil
-        }
-        return coalition
+    private static func runningApplication(for app: AppInstance) -> NSRunningApplication? {
+        guard let running = NSRunningApplication(processIdentifier: app.pid), !running.isTerminated,
+              app.matches(pid: running.processIdentifier, launchDate: running.launchDate) else { return nil }
+        return running
     }
 
     // MARK: - AX / CG helpers
@@ -424,9 +301,10 @@ final class CloseDetector: @unchecked Sendable {
 }
 
 /// Owns the event tap. Passed to the C callback through `userInfo`.
-final class EventTap: @unchecked Sendable {
-    let detector = CloseDetector()
-    fileprivate var port: CFMachPort?
+@MainActor
+final class EventTap {
+    private var detector: CloseDetector?
+    private var port: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
 
     var isRunning: Bool { port.map(CFMachPortIsValid) ?? false }
@@ -439,13 +317,17 @@ final class EventTap: @unchecked Sendable {
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo else { return Unmanaged.passUnretained(event) }
             let tap = Unmanaged<EventTap>.fromOpaque(userInfo).takeUnretainedValue()
+            // The tap source is installed only on the main run loop.
             switch type {
             case .tapDisabledByTimeout, .tapDisabledByUserInput:
-                if let port = tap.port { CGEvent.tapEnable(tap: port, enable: true) }
+                MainActor.assumeIsolated { tap.resumeAfterInterruption() }
             case .leftMouseDown:
-                tap.detector.mouseDown(at: event.location)
+                let location = event.location
+                let number = event.getIntegerValueField(.mouseEventNumber)
+                MainActor.assumeIsolated { tap.detector?.mouseDown(at: location, eventNumber: number) }
             case .leftMouseUp:
-                tap.detector.mouseUp()
+                let number = event.getIntegerValueField(.mouseEventNumber)
+                MainActor.assumeIsolated { tap.detector?.mouseUp(eventNumber: number) }
             default:
                 break
             }
@@ -460,13 +342,40 @@ final class EventTap: @unchecked Sendable {
                                            eventsOfInterest: mask, callback: callback,
                                            userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return }
         self.port = port
+        resetDetector()
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
         runLoopSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
     }
 
+    private func resumeAfterInterruption() {
+        guard let port else { return }
+        guard AXIsProcessTrusted() else {
+            stop()
+            return
+        }
+        // An interrupted tap may have missed one half of a click.
+        resetDetector()
+        CGEvent.tapEnable(tap: port, enable: true)
+    }
+
+    private func resetDetector() {
+        detector?.cancel()
+        detector = CloseDetector { [weak self] in
+            guard let self else { return false }
+            guard AXIsProcessTrusted() else {
+                self.stop()
+                return false
+            }
+            guard let port = self.port, self.isRunning else { return false }
+            return CGEvent.tapIsEnabled(tap: port)
+        }
+    }
+
     func stop() {
+        detector?.cancel()
+        detector = nil
         if let source = runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
         }
@@ -497,6 +406,10 @@ final class CloseQuitManager {
     }
 
     var isActive: Bool { tap.isRunning }
+
+    func stop() {
+        tap.stop()
+    }
 
     /// Starts or stops the tap to match the preference and current trust.
     func refresh() {
@@ -534,6 +447,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 delegate.checkTrust()
             }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        trustTimer?.invalidate()
+        CloseQuitManager.shared.stop()
     }
 
     private func checkTrust() {

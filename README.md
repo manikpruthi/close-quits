@@ -2,6 +2,7 @@
 
 A tiny macOS menu-bar utility that makes an app's red close (×) button **quit the app** instead of
 just closing its window — because the minimize (yellow) button already exists for hiding windows.
+The behavior below describes a build from the current source.
 
 ![CloseQuits menu bar](docs/screenshots/closequits-menu.webp)
 
@@ -9,11 +10,6 @@ just closing its window — because the minimize (yellow) button already exists 
 
 - **Quit on close** — clicking the red × on an app's last window quits the app (`terminate()`), so
   unsaved-changes prompts still appear as usual.
-- **Fully quit, nothing left in the background** — if the app hasn't exited 5 s later and isn't
-  showing any window (such as a quit confirmation), it is force-quit. Then everything it left
-  behind is terminated: helpers, agents and XPC services inside its `.app` bundle, and background
-  processes it spawned elsewhere (e.g. a `git fsmonitor--daemon` started by an editor) that would
-  otherwise keep its Dock icon showing as running in the background.
 - **Only when the window really closed** — the app is quit only after the click finishes and its
   last window is actually gone. Dragging off the button, cancelling a "Save?" sheet, or closing one
   of several windows leaves the app running.
@@ -62,6 +58,9 @@ open "/Applications/CloseQuits.app"
 ./package.sh          # builds universal app, writes release/CloseQuits-<version>.dmg
 ```
 
+Packaging uses a private release build and verifies the disk image before replacing the
+versioned DMG. Use `./build.sh release` to produce the app in the build cache.
+
 ## Permissions
 
 CloseQuits needs **Accessibility** access to read the UI element under the cursor and create the
@@ -82,7 +81,7 @@ event tap:
 
 | Action | How |
 | --- | --- |
-| Quit an app by closing it | Click the red × on any window |
+| Quit an app by closing it | Click the red × on the last main window |
 | Enable / disable | Menu bar icon → **Quit on Close** (checkmark = on; greyed out until Accessibility is granted) |
 | Check permission status | Menu bar icon shows *Accessibility: Granted* or *Grant Accessibility Access…* |
 | Quit CloseQuits | Menu bar icon → **Quit CloseQuits** (or `⌘Q` with menu open) |
@@ -113,27 +112,13 @@ quit-on-close is not active (disabled or no Accessibility access).
   only counts if Accessibility lists an open window for it other than the one whose × was
   clicked, i.e. a real window in another stage.
 - Apps that hide their window instead of closing it may keep listing it over Accessibility, so
-  the window whose × was clicked is never counted once it is off the display — both when deciding
-  to quit and when deciding to force-quit.
-- Decisions are logged (quit / force-quit / leftover-process kills at notice level, which is kept
-  on disk; window counts at debug level):
+  the window whose × was clicked is ignored in the AX count once it leaves the display.
+- When the last window closes, CloseQuits sends the original app instance a normal quit request
+  (`terminate()`). The app can finish saving, present a prompt, or decide to stay running.
+- Accessibility trust is re-checked every 2 s and immediately before sending a quit request.
+  Disabling Quit on Close or stopping the tap discards queued checks and unfinished mouse clicks.
+- Quit requests and window checks can be inspected with
   `log show --last 10m --debug --predicate 'subsystem == "com.manikpruthi.closequits"'`.
-  Once nothing is open, the app is sent `terminate()`. If the window is still there, nothing
-  happens.
-- After `terminate()`, the app is checked every 0.5 s. If it is still running after 5 s and shows
-  no window, it gets `forceTerminate()`. Once it is gone, its leftovers get `SIGTERM`, then
-  `SIGKILL` 2 s later:
-  - every process whose executable lives inside its `.app` bundle (`proc_pidpath`), and
-  - every process still in the app's resource coalition (`proc_pidinfo(PROC_PIDCOALITIONINFO)`,
-    read while the app is alive). Detached children stay in it, and while any live,
-    LaunchServices marks the app `exited-with-subordinates` and the Dock keeps its icon.
-    Coalition members with a controlling terminal (your own shell jobs in an app that hosts
-    terminals) are spared, and the sweep is skipped entirely if another user-facing app shares
-    the coalition (apps started straight from a shell share the terminal's). Background-only
-    members — XPC services macOS runs for the app, Electron `Helper.app`s — don't count as sharing
-    and are swept with it.
-- Accessibility trust is re-checked every 2 s; the tap starts/stops accordingly and is recreated if
-  macOS invalidates it.
 
 ### Known limitations
 
@@ -143,19 +128,20 @@ quit-on-close is not active (disabled or no Accessibility access).
 - A separate window placed entirely inside another window of the same app is counted together
   with it, so closing the outer one is treated as a possible last-window close; the app is still
   only quit if the inner window is gone too.
-- An app that takes longer than 5 s to quit with no window showing (e.g. a long silent save on
-  quit) is force-quit.
-- Agents launchd runs on its own (installed to `~/Library/LaunchAgents` or `/Library`) are not in
-  the app's coalition and are not stopped; launchd may also restart agents marked keep-alive.
-- Processes left behind by an earlier instance of the app (not the one quit through CloseQuits)
-  are in that instance's coalition and are not swept.
+- Apps can keep running in the background if they decline a quit request or leave helpers running.
+
+## Validation
+
+Run the [regression fixtures and macOS smoke checklist](docs/validation.md) when changing the build,
+packaging, or quit behavior.
 
 ## Project layout
 
 ```
 close-quits/
 ├── Sources/
-│   └── main.swift        # AppDelegate, CloseQuitManager, event tap, AX detection
+│   ├── main.swift        # AppDelegate, CloseQuitManager, event tap, AX detection
+│   └── CloseSession.swift # click pairing, cancellation, and launch identity
 ├── Resources/
 │   └── Info.plist        # LSUIElement menu-bar app
 ├── docs/
