@@ -2,26 +2,51 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+VERSION="$(plutil -extract CFBundleShortVersionString raw -o - Resources/Info.plist)"
+case "$VERSION" in
+    ''|*[!0-9.]*)
+        printf 'Invalid CFBundleShortVersionString: %s\n' "$VERSION" >&2
+        exit 1
+        ;;
+esac
+
 APP_NAME="CloseQuits"
 BUILD_DIR="${CLOSE_QUITS_BUILD_DIR:-$HOME/Library/Caches/CloseQuitsBuild}"
 RELEASE_DIR="release"
-APP="$BUILD_DIR/$APP_NAME.app"
+IMAGE_NAME="$APP_NAME-$VERSION.dmg"
 
-./build.sh release
+mkdir -p "$BUILD_DIR" "$RELEASE_DIR"
+STAGE="$(mktemp -d "$RELEASE_DIR/.close-quits-package.XXXXXXXX")"
+PACKAGE_BUILD=""
+cleanup() {
+    rm -rf "$STAGE"
+    if [ -n "$PACKAGE_BUILD" ]; then rm -rf "$PACKAGE_BUILD"; fi
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-rm -rf "$RELEASE_DIR"
-mkdir -p "$RELEASE_DIR"
+# Give this invocation a private release build so a parallel debug build
+# cannot replace the app while it is being copied into the image.
+PACKAGE_BUILD="$(mktemp -d "$BUILD_DIR/.close-quits-package.XXXXXXXX")"
+CLOSE_QUITS_BUILD_DIR="$PACKAGE_BUILD" ./build.sh release
 
-STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
-ditto "$APP" "$STAGE/$APP_NAME.app"
-ln -s /Applications "$STAGE/Applications"
+PAYLOAD="$STAGE/payload"
+mkdir "$PAYLOAD"
+ditto "$PACKAGE_BUILD/$APP_NAME.app" "$PAYLOAD/$APP_NAME.app"
+ln -s /Applications "$PAYLOAD/Applications"
 
-diskutil image create from --format UDZO --volumeName "$APP_NAME" \
-    "$STAGE" "$RELEASE_DIR/CloseQuits-$VERSION.dmg" >/dev/null
+IMAGE="$STAGE/$IMAGE_NAME"
+DESTINATION="$RELEASE_DIR/$IMAGE_NAME"
+hdiutil create -srcfolder "$PAYLOAD" -format UDZO -volname "$APP_NAME" "$IMAGE" >/dev/null
+test -s "$IMAGE"
+hdiutil verify "$IMAGE" >/dev/null
 
+if [ -d "$DESTINATION" ]; then
+    printf 'Image destination is a directory: %s\n' "$DESTINATION" >&2
+    exit 1
+fi
 touch "$RELEASE_DIR/.metadata_never_index"
-
-echo "Packaged:"
-ls -lh "$RELEASE_DIR"
+mv -f "$IMAGE" "$DESTINATION"
+echo "Packaged $DESTINATION"

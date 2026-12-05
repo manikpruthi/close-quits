@@ -1,0 +1,94 @@
+#!/bin/bash
+set -euo pipefail
+
+case "${0##*/}" in
+    xcrun)
+        test "$1" = --show-sdk-path
+        printf '%s\n' /mock/MacOSX.sdk
+        ;;
+    swiftc)
+        output=""
+        target=""
+        mode=debug
+        while [ "$#" -gt 0 ]; do
+            case "$1" in
+                -o) output="$2"; shift ;;
+                -target) target="$2"; shift ;;
+                -O) mode=release ;;
+            esac
+            shift
+        done
+        arch="${target%%-*}"
+        test "${FAIL_STEP:-}" != "compile-$arch"
+        printf '%s %s\n' "$arch" "$mode" > "$output"
+        chmod +x "$output"
+        ;;
+    lipo)
+        case "$1" in
+            -create)
+                test "$4" = -output
+                cat "$2" "$3" > "$5"
+                chmod +x "$5"
+                ;;
+            -info)
+                cat "$2"
+                ;;
+            *)
+                test "$2" = -verify_arch
+                grep -q "^$3 " "$1"
+                ;;
+        esac
+        ;;
+    codesign)
+        case "$1" in
+            --force)
+                test -s "$4/Contents/Info.plist"
+                test -x "$4/Contents/MacOS/CloseQuits"
+                printf 'signed\n' > "$4/signed"
+                ;;
+            --verify)
+                test "${FAIL_STEP:-}" != sign-verify
+                test -s "$3/signed"
+                ;;
+            *) exit 2 ;;
+        esac
+        ;;
+    plutil)
+        test "$2" = CFBundleShortVersionString
+        awk '/<key>CFBundleShortVersionString<\/key>/ {
+            getline; sub(/^.*<string>/, ""); sub(/<\/string>.*$/, ""); print; exit
+        }' "$6"
+        ;;
+    ditto)
+        cp -R "$1" "$2"
+        ;;
+    hdiutil)
+        case "$1" in
+            create)
+                test "$2" = -srcfolder
+                test "$4" = -format && test "$5" = UDZO
+                test "$6" = -volname && test "$7" = CloseQuits
+                test "$(readlink "$3/Applications")" = /Applications
+                test -s "$3/CloseQuits.app/signed"
+                printf 'partial\n' > "$8"
+                test "${FAIL_STEP:-}" != image-create
+                cat "$3/CloseQuits.app/Contents/MacOS/CloseQuits" > "$8"
+                ;;
+            verify)
+                test "${FAIL_STEP:-}" != image-verify
+                grep -qx 'arm64 release' "$2"
+                grep -qx 'x86_64 release' "$2"
+                ;;
+            *) exit 2 ;;
+        esac
+        ;;
+    mv)
+        case "${FAIL_STEP:-}:${1##*/}:${2##*/}" in
+            promote-app:CloseQuits.app:CloseQuits.app|promote-image:-f:CloseQuits-*.dmg)
+                exit 1
+                ;;
+        esac
+        exec /bin/mv "$@"
+        ;;
+    *) exit 2 ;;
+esac
