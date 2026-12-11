@@ -25,10 +25,8 @@ case "${0##*/}" in
         ;;
     lipo)
         case "$1" in
-            -create)
-                test "$4" = -output
-                cat "$2" "$3" > "$5"
-                chmod +x "$5"
+            -archs)
+                awk '{print $1}' "$2"
                 ;;
             -info)
                 cat "$2"
@@ -77,7 +75,7 @@ case "${0##*/}" in
             verify)
                 test "${FAIL_STEP:-}" != image-verify
                 grep -qx 'arm64 release' "$2"
-                grep -qx 'x86_64 release' "$2"
+                ! grep -q 'x86_64' "$2"
                 ;;
             *) exit 2 ;;
         esac

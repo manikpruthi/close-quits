@@ -1,0 +1,96 @@
+name: Verify and Package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-package:
+    name: Verify and Package (arm64)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Verify Apple Silicon runner environment
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          echo "Runner arch: $arch"
+          test "$arch" = "arm64"
+          swift --version
+          xcrun --show-sdk-path
+
+      - name: Run shell syntax and regression tests
+        run: |
+          set -euo pipefail
+          bash -n build.sh
+          bash -n package.sh
+          bash Tests/artifacts.sh
+
+      - name: Run Swift mock tests
+        run: |
+          set -euo pipefail
+          test_dir="$(mktemp -d)"
+          trap 'rm -rf "$test_dir"' EXIT
+          swiftc -swift-version 6 -warnings-as-errors -module-cache-path "$test_dir/modules" \
+            Sources/CloseSession.swift Tests/CloseSessionTests.swift -o "$test_dir/close-session-tests"
+          "$test_dir/close-session-tests"
+
+      - name: Build and verify native arm64 app
+        run: |
+          set -euo pipefail
+          export CLOSE_QUITS_BUILD_DIR="$RUNNER_TEMP/build"
+          ./build.sh release
+          app_path="$CLOSE_QUITS_BUILD_DIR/CloseQuits.app"
+          bin_path="$app_path/Contents/MacOS/CloseQuits"
+          archs="$(lipo -archs "$bin_path")"
+          echo "App binary archs: $archs"
+          test "$archs" = "arm64"
+          codesign --verify --strict --verbose=2 "$app_path"
+
+      - name: Package DMG, verify contents, and compute checksums
+        run: |
+          set -euo pipefail
+          export CLOSE_QUITS_BUILD_DIR="$RUNNER_TEMP/package-build"
+          ./package.sh
+          version="$(plutil -extract CFBundleShortVersionString raw -o - Resources/Info.plist)"
+          dmg_path="release/CloseQuits-$version.dmg"
+          test -s "$dmg_path"
+          hdiutil verify "$dmg_path"
+
+          mount_dir="$RUNNER_TEMP/dmg-mount"
+          mkdir -p "$mount_dir"
+          trap 'hdiutil detach "$mount_dir" -quiet || true' EXIT
+          hdiutil attach "$dmg_path" -nobrowse -readonly -mountpoint "$mount_dir"
+          test -d "$mount_dir/CloseQuits.app"
+          test "$(readlink "$mount_dir/Applications")" = "/Applications"
+          mounted_archs="$(lipo -archs "$mount_dir/CloseQuits.app/Contents/MacOS/CloseQuits")"
+          echo "Mounted DMG app binary archs: $mounted_archs"
+          test "$mounted_archs" = "arm64"
+          codesign --verify --strict --verbose=2 "$mount_dir/CloseQuits.app"
+          hdiutil detach "$mount_dir"
+          trap - EXIT
+
+          artifact_dir="$RUNNER_TEMP/artifact"
+          mkdir -p "$artifact_dir"
+          cp "$dmg_path" "$artifact_dir/CloseQuits-$version.dmg"
+          (
+            cd "$artifact_dir"
+            shasum -a 256 "CloseQuits-$version.dmg" > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+            shasum -a 256 -c SHA256SUMS.txt
+          )
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: close-quits-macos-arm64
+          path: ${{ runner.temp }}/artifact/
+          retention-days: 7
+          if-no-files-found: error

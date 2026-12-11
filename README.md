@@ -27,12 +27,12 @@ The behavior below describes a build from the current source.
 - **Finder-safe** — Finder is excluded so the desktop/icons are never killed.
 - **QuickShare-Mac-safe** — QuickShare-Mac (`tools.macexplorer.quickshare`) is excluded so its Send
   window (transfers, PIN confirmation, QR wake) always closes normally instead of quitting the app.
-- **Universal binary** — Apple Silicon and Intel, macOS 13 or later.
+- **Apple Silicon (`arm64`)** — native Apple Silicon binary, macOS 13 or later.
 - **No third-party dependencies** — pure AppKit/ApplicationServices, ad-hoc signed.
 
 ## Requirements
 
-- macOS 13 or later
+- Apple Silicon (`arm64`) Mac running macOS 13 or later
 - Accessibility permission (see [Permissions](#permissions))
 - To build from source: Xcode Command Line Tools (`xcode-select --install`); Xcode 16+ also works
 
@@ -40,9 +40,9 @@ The behavior below describes a build from the current source.
 
 ### Option 1: DMG (easiest)
 
-1. Open `release/CloseQuits-1.1.0.dmg`
+1. Open `release/CloseQuits-1.1.0.dmg` (or download the latest `close-quits-macos-arm64` DMG artifact from a manual GitHub Actions run — see [Releasing and CI](docs/releasing.md))
 2. Drag **CloseQuits.app** into **Applications**
-3. Open it from Applications (right-click → **Open** the first time, since the build is ad-hoc signed)
+3. Open it from Applications (right-click → **Open** the first time, since the build is ad-hoc signed and not notarized)
 
 ### Option 2: Build from source
 
@@ -55,7 +55,7 @@ open "/Applications/CloseQuits.app"
 ### Option 3: Build and package a DMG
 
 ```bash
-./package.sh          # builds universal app, writes release/CloseQuits-<version>.dmg
+./package.sh          # builds arm64 app, writes release/CloseQuits-<version>.dmg
 ```
 
 Packaging uses a private release build and verifies the disk image before replacing the
@@ -133,7 +133,9 @@ quit-on-close is not active (disabled or no Accessibility access).
 ## Validation
 
 Run the [regression fixtures and macOS smoke checklist](docs/validation.md) when changing the build,
-packaging, or quit behavior.
+packaging, or quit behavior. See [Releasing and CI](docs/releasing.md) for the manual GitHub
+Actions workflow (`Verify and Package`, triggered via **Actions → Run workflow**) and artifact
+verification steps.
 
 ## Project layout
 
@@ -145,8 +147,10 @@ close-quits/
 ├── Resources/
 │   └── Info.plist        # LSUIElement menu-bar app
 ├── docs/
-│   └── screenshots/      # README images
-├── build.sh              # universal (arm64 + x86_64) build
+│   ├── screenshots/      # README images
+│   ├── releasing.md      # manual GitHub Actions workflow and install/signing notes
+│   └── validation.md     # regression fixtures and physical-Mac smoke checklist
+├── build.sh              # Apple Silicon (arm64) build
 ├── package.sh            # release build + DMG
 └── README.md
 ```

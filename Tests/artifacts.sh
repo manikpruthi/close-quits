@@ -50,7 +50,7 @@ expect_failure() {
     fi
 }
 
-for step in compile-arm64 compile-x86_64 sign-verify promote-app; do
+for step in compile-arm64 sign-verify promote-app; do
     expect_failure "$step" ./build.sh
     cmp "$TEMP/old-executable" "$EXECUTABLE"
     test -x "$EXECUTABLE"
@@ -76,12 +76,12 @@ done
 
 ./build.sh --release
 grep -qx 'arm64 release' "$EXECUTABLE"
-grep -qx 'x86_64 release' "$EXECUTABLE"
+! grep -q 'x86_64' "$EXECUTABLE"
 test -s "$APP/signed"
 test -s "$APP/Contents/Info.plist"
 cmp "$TEMP/old-image" "$IMAGE"
 assert_clean
-printf 'PASS build promotes a verified universal bundle\n'
+printf 'PASS build promotes a verified arm64 bundle\n'
 
 ./build.sh
 grep -qx 'arm64 debug' "$EXECUTABLE"

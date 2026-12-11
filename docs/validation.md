@@ -24,10 +24,10 @@ before a request, and unknown and reused process identities. The quit effect rec
 
 ## Native macOS smoke checklist
 
-Use a disposable checkout, disposable test documents, and a test Mac with Swift 6 and the
-macOS SDK selected. Test both Apple Silicon and Intel when hardware is available.
+Use a disposable checkout, disposable test documents, and an Apple Silicon (`arm64`) test Mac with Swift 6 and the
+macOS SDK selected.
 
-- [ ] Run `./build.sh release`. Check `lipo -info` for both architectures and run
+- [ ] Run `./build.sh release`. Check `lipo -archs` prints `arm64` and run
   `codesign --verify --strict` against the built app. Launch it and confirm that its menu appears.
 - [ ] Run `./package.sh` locally. Verify the generated DMG with `hdiutil verify`, then mount it
   read-only. Check for `CloseQuits.app` and the `Applications` shortcut, verify the enclosed

@@ -50,19 +50,17 @@ trap 'exit 143' TERM
 mkdir -p "$STAGED_APP/Contents/MacOS" "$STAGED_APP/Contents/Resources"
 EXECUTABLE="$STAGED_APP/Contents/MacOS/$APP_NAME"
 
-BINARIES=()
-for ARCH in arm64 x86_64; do
-    OUT="$STAGE/$APP_NAME-$ARCH"
-    echo "Compiling ${#SOURCES[@]} Swift files for $ARCH-apple-macos$MIN_MACOS ($MODE)…"
-    swiftc -swift-version 6 -sdk "$SDK" -target "$ARCH-apple-macos$MIN_MACOS" "${OPTIMIZATION[@]}" \
-        "${SOURCES[@]}" -o "$OUT" -framework AppKit -framework ApplicationServices
-    BINARIES+=("$OUT")
-done
+ARCH="arm64"
+echo "Compiling ${#SOURCES[@]} Swift files for $ARCH-apple-macos$MIN_MACOS ($MODE)…"
+swiftc -swift-version 6 -sdk "$SDK" -target "$ARCH-apple-macos$MIN_MACOS" "${OPTIMIZATION[@]}" \
+    "${SOURCES[@]}" -o "$EXECUTABLE" -framework AppKit -framework ApplicationServices
 
-lipo -create "${BINARIES[@]}" -output "$EXECUTABLE"
 test -x "$EXECUTABLE"
-lipo "$EXECUTABLE" -verify_arch arm64
-lipo "$EXECUTABLE" -verify_arch x86_64
+lipo "$EXECUTABLE" -verify_arch "$ARCH"
+if [ "$(lipo -archs "$EXECUTABLE")" != "$ARCH" ]; then
+    printf 'Expected %s-only binary, got: %s\n' "$ARCH" "$(lipo -archs "$EXECUTABLE")" >&2
+    exit 1
+fi
 cp Resources/Info.plist "$STAGED_APP/Contents/Info.plist"
 printf 'APPL????' > "$STAGED_APP/Contents/PkgInfo"
 codesign --force --sign - "$STAGED_APP"
