@@ -61,16 +61,17 @@ final class CloseDetector: @unchecked Sendable {
         session.cancel()
     }
 
-    func mouseDown(at location: CGPoint, eventNumber: Int64) {
+    func mouseDown(at location: CGPoint, eventNumber: Int64, bypassQuit: Bool = false) {
         queue.async {
             guard self.session.isActive else { return }
-            self.session.recordMouseDown(self.candidate(at: location), eventNumber: eventNumber)
+            let candidate = bypassQuit ? nil : self.candidate(at: location)
+            self.session.recordMouseDown(candidate, eventNumber: eventNumber, bypassQuit: bypassQuit)
         }
     }
 
-    func mouseUp(eventNumber: Int64) {
+    func mouseUp(eventNumber: Int64, bypassQuit: Bool = false) {
         queue.async {
-            guard let candidate = self.session.takeMouseDown(matching: eventNumber) else { return }
+            guard let candidate = self.session.takeMouseDown(matching: eventNumber, bypassQuit: bypassQuit) else { return }
             self.confirmClosed(candidate, attempt: 0)
         }
     }
@@ -324,10 +325,12 @@ final class EventTap {
             case .leftMouseDown:
                 let location = event.location
                 let number = event.getIntegerValueField(.mouseEventNumber)
-                MainActor.assumeIsolated { tap.detector?.mouseDown(at: location, eventNumber: number) }
+                let bypassQuit = event.flags.contains(.maskShift)
+                MainActor.assumeIsolated { tap.detector?.mouseDown(at: location, eventNumber: number, bypassQuit: bypassQuit) }
             case .leftMouseUp:
                 let number = event.getIntegerValueField(.mouseEventNumber)
-                MainActor.assumeIsolated { tap.detector?.mouseUp(eventNumber: number) }
+                let bypassQuit = event.flags.contains(.maskShift)
+                MainActor.assumeIsolated { tap.detector?.mouseUp(eventNumber: number, bypassQuit: bypassQuit) }
             default:
                 break
             }

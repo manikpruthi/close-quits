@@ -9,18 +9,18 @@ final class CloseSession<Candidate: Sendable>: @unchecked Sendable {
 
     var isActive: Bool { lock.withLock { active } }
 
-    func recordMouseDown(_ candidate: Candidate?, eventNumber: Int64) {
+    func recordMouseDown(_ candidate: Candidate?, eventNumber: Int64, bypassQuit: Bool = false) {
         lock.withLock {
             if active {
-                pending = candidate.map { (eventNumber, $0) }
+                pending = bypassQuit ? nil : candidate.map { (eventNumber, $0) }
             }
         }
     }
 
-    func takeMouseDown(matching eventNumber: Int64) -> Candidate? {
+    func takeMouseDown(matching eventNumber: Int64, bypassQuit: Bool = false) -> Candidate? {
         lock.withLock {
             defer { pending = nil }
-            guard let pending, pending.eventNumber == eventNumber else { return nil }
+            guard !bypassQuit, let pending, pending.eventNumber == eventNumber else { return nil }
             return pending.candidate
         }
     }

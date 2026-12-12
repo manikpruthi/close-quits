@@ -64,5 +64,18 @@ struct CloseSessionTests {
         }
         precondition(quitRequests == ["original"])
         print("PASS graceful request targets only the known original launch")
+
+        restarted.recordMouseDown("stale", eventNumber: 8)
+        restarted.recordMouseDown("shift-down", eventNumber: 9, bypassQuit: true)
+        precondition(restarted.takeMouseDown(matching: 8) == nil)
+        precondition(restarted.takeMouseDown(matching: 9) == nil)
+
+        restarted.recordMouseDown("shift-up", eventNumber: 10)
+        precondition(restarted.takeMouseDown(matching: 10, bypassQuit: true) == nil)
+        precondition(restarted.takeMouseDown(matching: 10) == nil)
+
+        restarted.recordMouseDown("normal", eventNumber: 11)
+        precondition(restarted.takeMouseDown(matching: 11) == "normal")
+        print("PASS bypassed clicks do not trigger quit and clear pending candidates")
     }
 }

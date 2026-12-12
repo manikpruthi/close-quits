@@ -10,6 +10,8 @@ The behavior below describes a build from the current source.
 
 - **Quit on close** — clicking the red × on an app's last window quits the app (`terminate()`), so
   unsaved-changes prompts still appear as usual.
+- **Shift-click to keep running** — hold `Shift` while clicking the red × to close the window
+  normally without quitting the app.
 - **Only when the window really closed** — the app is quit only after the click finishes and its
   last window is actually gone. Dragging off the button, cancelling a "Save?" sheet, or closing one
   of several windows leaves the app running.
@@ -82,6 +84,7 @@ event tap:
 | Action | How |
 | --- | --- |
 | Quit an app by closing it | Click the red × on the last main window |
+| Close window without quitting | Hold `Shift` and click the red × |
 | Enable / disable | Menu bar icon → **Quit on Close** (checkmark = on; greyed out until Accessibility is granted) |
 | Check permission status | Menu bar icon shows *Accessibility: Granted* or *Grant Accessibility Access…* |
 | Quit CloseQuits | Menu bar icon → **Quit CloseQuits** (or `⌘Q` with menu open) |
@@ -92,7 +95,8 @@ quit-on-close is not active (disabled or no Accessibility access).
 ## How it works
 
 - A `CGEvent` tap (active, which needs only Accessibility — listen-only taps would also need Input Monitoring) observes left mouse down/up and hands the location to a background
-  queue, so the tap never blocks input. Accessibility calls have a 0.25 s timeout.
+  queue, so the tap never blocks input. Accessibility calls have a 0.25 s timeout. Holding `Shift` on
+  mouse-down or mouse-up skips quit detection so the click closes the window normally without quitting the app.
 - On mouse-down, `AXUIElementCopyElementAtPosition` finds the element under the cursor. It is a
   candidate only if it has the `AXCloseButton` subrole (or is a button equal to its window's
   `kAXCloseButtonAttribute`), belongs to the app's main window, the app isn't excluded (Finder,

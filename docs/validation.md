@@ -19,7 +19,7 @@ The shell suite runs copies of the regular entry points in a temporary checkout 
 macOS tools. It tests compiler and signature-verification failures, app promotion failure
 and contention, image creation and verification failures, and successful replacement of
 both artifacts. It checks the contents of the last good artifact and unrelated release files.
-The Swift suite exercises mouse pairing, cancellation of work queued before a stop, trust loss
+The Swift suite exercises mouse pairing, Shift-bypassed clicks, cancellation of work queued before a stop, trust loss
 before a request, and unknown and reused process identities. The quit effect records mock requests.
 
 ## Native macOS smoke checklist
@@ -35,6 +35,8 @@ macOS SDK selected.
 - [ ] Grant Accessibility in System Settings. Check that the icon and menu become active within
   the polling interval. Close the last main window of a test app. Observe one normal quit request
   in the CloseQuits log and confirm the app exits.
+- [ ] Reopen the test app's window, hold `Shift`, and click its red × button. Confirm the window
+  closes normally while the app stays running, and a subsequent normal click (without `Shift`) quits it again.
 - [ ] In a disposable unsaved document, click close and cancel the save prompt. Check that the
   document and app stay open. Drag off the red button before releasing it and check the same.
 - [ ] Use a test app that can defer `applicationShouldTerminate` for at least 10 seconds after its
