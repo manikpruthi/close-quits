@@ -2,6 +2,12 @@ name: Verify and Package
 
 on:
   workflow_dispatch:
+    inputs:
+      self_sign:
+        description: 'Also create self-signed, not notarized installers'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -92,5 +98,62 @@ jobs:
         with:
           name: close-quits-macos-arm64
           path: ${{ runner.temp }}/artifact/
+          retention-days: 7
+          if-no-files-found: error
+
+  sign-installers:
+    name: Sign and verify installers (trusted main)
+    needs: verify-and-package
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.self_sign &&
+      github.repository == 'manikpruthi/close-quits' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.repository.default_branch == 'main' &&
+      github.actor == 'manikpruthi' &&
+      github.triggering_actor == 'manikpruthi'
+    runs-on: macos-15
+    timeout-minutes: 15
+    environment: local-signing
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Resolve same-run build artifact
+        id: plan
+        run: |
+          set -euo pipefail
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          [[ "$version" =~ ^[0-9]+([.][0-9]+)*$ ]]
+          base="CloseQuits-$version"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "artifact=close-quits-macos-arm64" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ steps.plan.outputs.artifact }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Check unsigned artifact before opening keychain
+        env:
+          PACKAGE_BASE: ${{ steps.plan.outputs.base }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/unsigned"
+          shasum -a 256 -c SHA256SUMS.txt
+          test -s "$PACKAGE_BASE.dmg"
+      - name: Sign app, rebuild and verify release archives
+        env:
+          MAC_SIGN_P12: ${{ secrets.MAC_SIGN_P12 }}
+          MAC_SIGN_PASSWORD: ${{ secrets.MAC_SIGN_PASSWORD }}
+          PACKAGE_BASE: ${{ steps.plan.outputs.base }}
+        run: |
+          bash .github/scripts/sign-pack-app.sh \
+            "$RUNNER_TEMP/unsigned/$PACKAGE_BASE.dmg" "CloseQuits" \
+            "com.manikpruthi.closequits" "CloseQuits" "$PACKAGE_BASE-self-signed" "$RUNNER_TEMP/signed" "0"
+      - name: Upload signed installers and checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.plan.outputs.artifact }}-self-signed
+          path: |
+            ${{ runner.temp }}/signed/*.dmg
+            ${{ runner.temp }}/signed/SHA256SUMS.txt
           retention-days: 7
           if-no-files-found: error
