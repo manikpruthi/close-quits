@@ -47,9 +47,12 @@ printf '%s' "$MAC_SIGN_P12" | base64 -D > "$stage/cert.p12"
 fingerprint=B5A7080245F1506326A1C2E6323612DA91B01575
 keychain_password="$(openssl rand -hex 32)"
 security create-keychain -p "$keychain_password" "$keychain"
+security list-keychains -d user -s "$keychain"
 security unlock-keychain -p "$keychain_password" "$keychain"
-security import "$stage/cert.p12" -f pkcs12 -P "$MAC_SIGN_PASSWORD" -k "$keychain" -T /usr/bin/codesign >/dev/null
+security import "$stage/cert.p12" -P "$MAC_SIGN_PASSWORD" -k "$keychain" -T /usr/bin/codesign >/dev/null
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+security find-identity -p codesigning "$keychain" | grep -F "$fingerprint"
+security find-certificate -p "$keychain" | openssl x509 -outform DER | shasum -a 256 | grep '^5f1e7b06c8837493ee66437c5dcba0b5daa6290f027fa93e85825b75fdd72f95 '
 unset MAC_SIGN_P12 MAC_SIGN_PASSWORD keychain_password
 rm -f "$stage/cert.p12"
 requirement="identifier \"$bundle_id\" and certificate leaf = H\"$fingerprint\""
