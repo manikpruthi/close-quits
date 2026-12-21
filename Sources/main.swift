@@ -13,6 +13,8 @@ private let excludedBundleIDs: Set<String> = [
     // QuickShare-Mac owns its Send window lifecycle (transfers, PIN
     // confirmation, QR wake); never quit it on close.
     "tools.macexplorer.quickshare",
+    // OpenMausBot must keep running in the background; never quit it on close.
+    "com.openmausbot.app",
 ]
 
 // Private SkyLight calls, resolved at runtime, used only to tell windows that

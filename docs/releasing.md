@@ -53,4 +53,4 @@ CI only validates compilation, mock `CloseSession` state transitions, packaging,
 - Accessibility permission prompts and 2-second trust polling (`AXIsProcessTrustedWithOptions`)
 - Live `CGEvent` tap interception and `AXUIElement` close-button hit-testing
 - Unsaved-document prompts, Save/Cancel sheets, drag-off cancellation, and deferred termination (`applicationShouldTerminate`)
-- Multi-display arrangements, Spaces, full-screen windows, Stage Manager, and excluded apps (Finder, QuickShare-Mac)
+- Multi-display arrangements, Spaces, full-screen windows, Stage Manager, and excluded apps (Finder, QuickShare-Mac, OpenMausBot)

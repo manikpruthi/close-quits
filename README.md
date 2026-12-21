@@ -29,6 +29,8 @@ The behavior below describes a build from the current source.
 - **Finder-safe** — Finder is excluded so the desktop/icons are never killed.
 - **QuickShare-Mac-safe** — QuickShare-Mac (`tools.macexplorer.quickshare`) is excluded so its Send
   window (transfers, PIN confirmation, QR wake) always closes normally instead of quitting the app.
+- **OpenMausBot-safe** — OpenMausBot (`com.openmausbot.app`) is excluded so closing its window never
+  quits it, with or without Shift.
 - **Apple Silicon (`arm64`)** — native Apple Silicon binary, macOS 13 or later.
 - **No third-party dependencies** — pure AppKit/ApplicationServices, ad-hoc signed.
 
@@ -100,7 +102,7 @@ quit-on-close is not active (disabled or no Accessibility access).
 - On mouse-down, `AXUIElementCopyElementAtPosition` finds the element under the cursor. It is a
   candidate only if it has the `AXCloseButton` subrole (or is a button equal to its window's
   `kAXCloseButtonAttribute`), belongs to the app's main window, the app isn't excluded (Finder,
-  QuickShare-Mac), and that is the app's only window.
+  QuickShare-Mac, OpenMausBot), and that is the app's only window.
 - On mouse-up, the app's windows are polled for up to 1.5 s. A window counts as open if it is on
   screen over a display, minimized (AX `kAXMinimizedAttribute`), or on a Space no display is
   showing (`CGWindowListCopyWindowInfo` plus private SkyLight calls; without them only the first

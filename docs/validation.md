@@ -57,4 +57,4 @@ macOS SDK selected.
 - [ ] Close one of two app windows on the same desktop, with the other minimized, and with the
   other on a separate Space. Check that the app remains running when the other window is counted.
   Repeat a last-window close in full screen, on a secondary display, and under Stage Manager.
-  Check that Finder, QuickShare-Mac, and auxiliary panels retain their usual close behavior.
+  Check that Finder, QuickShare-Mac, OpenMausBot, and auxiliary panels retain their usual close behavior.
