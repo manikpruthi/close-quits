@@ -7,7 +7,7 @@ on:
         description: 'Also create self-signed, not notarized installers'
         type: boolean
         required: false
-        default: false
+        default: true
 
 permissions:
   contents: read
