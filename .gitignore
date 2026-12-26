@@ -5,6 +5,7 @@ Thumbs.db
 
 # Build / Xcode
 build/
+release/
 DerivedData/
 *.xcuserdata/
 *.xcworkspace/xcuserdata/

@@ -29,6 +29,8 @@ CloseQuits builds for **Apple Silicon (`arm64`) only** on macOS 13.0 or later.
 
 ## Downloading, verifying, and installing the artifact
 
+Prebuilt installers are published on [GitHub Releases](https://github.com/manikpruthi/close-quits/releases/latest). To download a fresh build from a manual Actions run instead:
+
 1. Download the `close-quits-macos-arm64` artifact from the completed workflow run UI (or via CLI):
    ```bash
    gh run download <run-id> -n close-quits-macos-arm64 -D ./close-quits-artifact

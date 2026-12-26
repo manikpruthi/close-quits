@@ -44,7 +44,7 @@ The behavior below describes a build from the current source.
 
 ### Option 1: DMG (easiest)
 
-1. Open `release/CloseQuits-1.1.0.dmg` (or download the latest `close-quits-macos-arm64` DMG artifact from a manual GitHub Actions run — see [Releasing and CI](docs/releasing.md))
+1. Download `CloseQuits-1.1.0.dmg` from [GitHub Releases](https://github.com/manikpruthi/close-quits/releases/latest) (or download the latest `close-quits-macos-arm64` DMG artifact from a manual GitHub Actions run — see [Releasing and CI](docs/releasing.md))
 2. Drag **CloseQuits.app** into **Applications**
 3. Open it from Applications (right-click → **Open** the first time, since the build is ad-hoc signed and not notarized)
 
